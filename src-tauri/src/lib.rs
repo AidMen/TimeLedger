@@ -75,9 +75,23 @@ fn get_day_bill(
     let conn = db.0.lock().map_err(err)?;
     day_bill(&conn, &date)
 }
-#[tauri::command] fn get_schedule(db:State<'_,Db>)->Result<Vec<i64>,String>{
- let conn=db.0.lock().map_err(err)?;let mut q=conn.prepare("SELECT minutes FROM schedule ORDER BY weekday").map_err(err)?;
- q.query_map([],|r|r.get(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
+#[tauri::command]
+fn get_schedule(
+    db: State<'_, Db>,
+) -> Result<Vec<i64>, String> {
+    let conn = db.0.lock().map_err(err)?;
+
+    let mut stmt = conn
+        .prepare("SELECT minutes FROM schedule ORDER BY weekday")
+        .map_err(err)?;
+
+    let minutes = stmt
+        .query_map([], |row| row.get(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<i64>>>()
+        .map_err(err)?;
+
+    Ok(minutes)
 }
 #[tauri::command] fn set_schedule(minutes:Vec<i64>,db:State<'_,Db>)->Result<(),String>{
  if minutes.len()!=7 || minutes.iter().any(|&n|!(0..=1440).contains(&n)){return Err("Expected seven values between 0 and 1440".into())}
