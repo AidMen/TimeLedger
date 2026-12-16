@@ -67,7 +67,14 @@ fn day_bill(conn:&Connection,date:&str) -> Result<DayBill,String> {
  let target_minutes=conn.query_row("SELECT minutes FROM schedule WHERE weekday=?1",[weekday],|r|r.get(0)).map_err(err)?;
  Ok(DayBill{date:date.into(),rows,total_ms,target_minutes})
 }
-#[tauri::command] fn get_day_bill(date:String,db:State<'_,Db>)->Result<DayBill,String>{day_bill(&db.0.lock().map_err(err)?,&date)}
+#[tauri::command]
+fn get_day_bill(
+    date: String,
+    db: State<'_, Db>,
+) -> Result<DayBill, String> {
+    let conn = db.0.lock().map_err(err)?;
+    day_bill(&conn, &date)
+}
 #[tauri::command] fn get_schedule(db:State<'_,Db>)->Result<Vec<i64>,String>{
  let conn=db.0.lock().map_err(err)?;let mut q=conn.prepare("SELECT minutes FROM schedule ORDER BY weekday").map_err(err)?;
  q.query_map([],|r|r.get(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
@@ -79,7 +86,8 @@ fn day_bill(conn:&Connection,date:&str) -> Result<DayBill,String> {
 }
 fn csv_cell(s:&str)->String{let safe=if s.chars().next().is_some_and(|c| matches!(c, '='|'+'|'-'|'@'|'\t'|'\r')) {format!("'{s}")}else{s.into()};format!("\"{}\"",safe.replace('"',"\"\""))}
 #[tauri::command] fn export_day_csv(date:String,db:State<'_,Db>)->Result<String,String>{
- let bill=day_bill(&db.0.lock().map_err(err)?,&date)?;
+ let conn = db.0.lock().map_err(err)?;
+ let bill = day_bill(&conn, &date)?;
  let mut csv=String::from("date,task_id,task_title,duration_ms\r\n");
  for r in bill.rows {csv.push_str(&format!("{},{},{},{}\r\n",csv_cell(&date),csv_cell(&r.task_id),csv_cell(&r.title),r.duration_ms));}Ok(csv)
 }
