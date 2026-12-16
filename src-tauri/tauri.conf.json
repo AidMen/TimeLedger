@@ -1,0 +1,9 @@
+{
+ "$schema": "https://schema.tauri.app/config/2",
+ "productName": "TimeLedger",
+ "version": "0.1.0",
+ "identifier": "dev.timeledger.desktop",
+ "build": {"beforeDevCommand":"npm run dev","devUrl":"http://localhost:1420","beforeBuildCommand":"npm run build","frontendDist":"../dist"},
+ "app": {"windows":[{"label":"main","title":"TimeLedger","width":940,"height":780},{"label":"floating","title":"TimeLedger Timer","url":"index.html?floating","width":350,"height":180,"alwaysOnTop":true,"visible":false,"resizable":false}],"security":{"csp":null}},
+ "bundle":{"active":true,"targets":["nsis"],"windows":{"nsis":{"installMode":"currentUser"}}}
+}
