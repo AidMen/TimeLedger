@@ -1,40 +1,57 @@
-# Acceptance Criteria and Test Matrix v0.1
-Each scenario is intended to be executable using injected clock, fake repository or Windows integration harness.
+# TimeLedger Web Acceptance Criteria
 
-## Core scenarios
-- TRACK-001 Given no active interval, when Start(A) at 09:00, then exactly one open interval for A exists; duplicate Start is rejected or idempotent.
-- TRACK-002 Given A active since 09:00, when Switch(B) at 09:45, then A ends 09:45 and B starts 09:45 in one transaction. On injected DB failure, neither change commits and UI reports failure.
-- TRACK-003 Given A active at 09:00, when Pause at 09:30 and Resume at 10:00, then credited duration at 10:15 is 45 minutes.
-- TRACK-004 Given A tracked 09:00-09:30 and 10:00-10:45, then daily A bill shows 75 minutes with two drill-down intervals.
-- TRACK-005 Given an interval 23:50-00:20 local, then previous day gets 10 minutes and next day 20, with unchanged raw interval.
-- TRACK-006 Given local clock DST fall-back repeats 02:00, then UTC duration is used and no hour is lost or duplicated.
-- TRACK-007 Given wall clock moves backward while active, then anomalous transition is flagged and credited time does not silently become negative.
-- IDLE-001 Given last input 10:00 and threshold 5m, when input resumes 10:20, then idle observation is 10:00-10:20 (not 10:05-10:20).
-- IDLE-002 Given idle observed during A, then A raw interval remains unchanged.
-- IDLE-003 Given 20m idle inside a 60m task interval, when classified excluded, then effective credited total is 40m and raw remains 60m.
-- IDLE-004 Given the same idle pending, then provisional credited is 60m and bill is flagged Review needed.
-- IDLE-005 Given overlapping idle observations, when excluded, then overlapping seconds are subtracted only once.
-- SYSTEM-001 Given A active, when lock event occurs at 11:00, then A closes at 11:00 and unlock does not automatically restart it.
-- SYSTEM-002 Given A active before standby, when resume occurs after sleep, then sleep time is excluded; missing suspend event triggers review/reconciliation rather than automatic credit.
-- SYSTEM-003 Given last task A, when unlock/resume, then user is offered Resume A and no time accrues until accepted.
-- RECOVERY-001 Given abrupt exit with open A, when app restarts, then uncertain time is not silently credited and user can confirm or adjust recovery boundary.
-- BILL-001 Given a 60m raw interval, when user adjusts bill to 50m, then original 60m is retained and adjustment history explains -10m.
-- BILL-002 Given three A intervals on one day, then one A bill row appears with three interval details.
-- BILL-003 Given multiple bill edits, then totals reconcile with raw intervals, idle exclusions and active adjustments.
-- SCHEDULE-001 Given Mon 8h, Tue 6h, Wed-Sun 0h, then weekly target is 14h regardless of recorded time.
-- SUMMARY-001 Given a month starts midweek, then weekly and monthly period intersections produce correct totals without double counting.
-- EXPORT-001 Given an effective daily bill, when CSV exported, then task IDs/titles, date, credited duration and review status agree with the displayed projection; CSV is properly escaped.
-- WINDOW-001 Given A active, when floating window closed, then A remains active and tray can restore it.
-- WINDOW-002 Given main window closed, then app remains in tray and tracking continues.
-- WINDOW-003 Given explicit Quit at 17:00, then active interval ends at 17:00 and app exits.
-- PLATFORM-001 Given a Windows standard user, then install (per-user), launch, track, export and uninstall require no UAC elevation, subject to organization policy.
+Version: 0.2 draft | Automated Given/When/Then cases plus browser/manual matrix
 
-## Additional negative and boundary tests
-- Zero-duration intervals, repeated clicks, app restart, simultaneous IPC calls, DB disk-full/read-only, malformed titles, archived tasks, CSV formula injection handling, leap day, timezone change, midnight + DST, threshold min/max, empty summaries, Unicode titles, power-event race conditions.
-- Test exact stored milliseconds and whole-minute presentation separately; no interval-level rounding.
+## Core tracking
 
-## Test pyramid
-- Rust domain unit/property tests: state machine, interval union/subtraction, calendar slicing, summary reconciliation.
-- Storage integration: migrations, atomicity, restart recovery, SQLite constraint enforcement.
-- Frontend Vitest: rendering, accessible actions, IPC failures, review states.
-- Windows manual/automated acceptance: lock/unlock, suspend/resume, tray, always-on-top, standard-user installation, portable run, policy constraints.
+- **TRACK-001:** Given no active task, Start(A) at 09:00 opens exactly one active session; repeated Start(A) creates no duplicate.
+- **TRACK-002:** Given A at 09:00, Switch(B) at 09:45 closes A and opens B at 09:45 atomically; on storage failure neither change is committed.
+- **TRACK-003:** A 09:00–09:30, pause 09:30–10:00, resume until 10:15 yields 45 credited minutes.
+- **TRACK-004:** A 09:00–09:30 and 10:00–10:45 produces one daily A row of 75 minutes with two source intervals.
+- **TRACK-005:** A 23:50–00:20 local produces 10 minutes on day 1 and 20 on day 2, with source unchanged.
+- **TRACK-006:** Across Europe/Berlin DST fall-back, elapsed duration uses instants, not repeated local-clock labels.
+- **TRACK-007:** Backward wall-clock movement creates a reviewable anomaly, not a negative or silently inflated duration.
+
+## Idle, lock, gaps and recovery
+
+- **IDLE-001:** Given configured 5-minute threshold and last input 10:00, idle until 10:20 records the best available onset evidence; if API cannot supply 10:00 precisely, mark boundary uncertain rather than claiming exact onset.
+- **IDLE-002:** Idle observations never mutate raw work intervals.
+- **IDLE-003:** 20 minutes excluded idle overlapping 60 minutes raw work yields 40 minutes effective; raw remains 60.
+- **IDLE-004:** Pending idle visibly shows review needed and follows the explicitly approved provisional-credit policy (not yet settled).
+- **IDLE-005:** Overlapping excluded idle intervals are unioned, so shared seconds are subtracted once.
+- **SYSTEM-001:** Lock observed at 11:00 stops confident accrual; unlock does not automatically restart.
+- **SYSTEM-002:** After a 30-minute execution gap, show an uncertain case; never label it confirmed standby or automatically count the entire gap.
+- **SYSTEM-003:** Returning user sees Resume previous task, requiring a click before new credit.
+- **RECOVERY-001:** Abrupt tab/browser exit with A active prompts review at next launch; no unconfirmed tail is silently credited.
+- **PERMISSION-001:** Denied/unsupported `IdleDetector` leaves manual tracking usable with clear warning.
+- **PERMISSION-002:** If Permissions Policy blocks idle detection (e.g., Edge with uBlock Origin enabled), display actionable site-specific troubleshooting, not a generic failure.
+
+## Bills, schedule and export
+
+- **BILL-001:** Adjust 60-minute bill to 50 minutes, retaining the 60-minute raw interval and a -10-minute audit entry.
+- **BILL-002:** Three A intervals on one day yield one row with three drill-down entries.
+- **BILL-003:** Multiple adjustments reconcile with raw intervals and idle classifications.
+- **SCHEDULE-001:** Monday 8 hours, Tuesday 6 hours, Wednesday–Sunday 0 produces a 14-hour weekly target regardless of actual time.
+- **SUMMARY-001:** Weekly/monthly intersections for a month starting midweek do not double count.
+- **EXPORT-001:** CSV matches effective bill projection, includes task ID/title, date, credited duration and review status, quotes fields correctly and mitigates spreadsheet formula injection.
+
+## PWA and browser
+
+- **WINDOW-001:** Closing PiP does not pause active tracking; reopen PiP via user gesture.
+- **WINDOW-002:** Closing main browser window is not treated as a reliable background process; next launch invokes recovery.
+- **WINDOW-003:** Explicit Stop closes the active interval and persists it; unexpected browser termination follows RECOVERY-001.
+- **PWA-001:** Install manifest and offline assets work at `http://localhost` and valid HTTPS origins; `file://` is not an accepted deployment.
+- **PWA-002:** IndexedDB data survives reload in same origin/profile; origin changes are not mistaken for data loss.
+- **PWA-003:** Simultaneous tabs cannot create conflicting active sessions or overwrite newer records (currently not met).
+- **BACKUP-001:** Directory selection and manual JSON backup work after permission grant; backup failure is visible.
+- **BACKUP-002:** Automated backup attempts run only while app executes, with explicit status/retention and no claim of guaranteed unattended saving.
+- **BACKUP-003:** Restore rejects malformed data and requires explicit replacement confirmation.
+- **BROWSER-001:** Edge and Chrome tests cover idle permission, lock, PiP, offline, restart and backup. Firefox fallback remains usable without unsupported APIs.
+
+## Negative and boundary cases
+
+Zero duration, repeated clicks, concurrent tabs, quota exceeded/read-only storage, malformed/Unicode titles, archived tasks, CSV formula injection, leap day, timezone change, midnight+DST, 1/30-minute thresholds, empty summaries, denied/revoked permissions, browser background throttling, crash during write, duplicate import, and backup folder loss.
+
+## Current verification status
+
+Prototype automated checks: 2 model tests and 3 formatting tests passed; TypeScript and Vite build passed. **This is not acceptance sign-off.** Most scenarios above remain unimplemented or untested. Maintain a traceable pass/fail/blocked result for every requirement before production use.

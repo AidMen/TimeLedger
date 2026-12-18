@@ -1,22 +1,47 @@
-# Architecture Decision Log
+# TimeLedger Architecture and Product Decisions
 
-- ADR-001 ACCEPTED: Tauri 2, Rust, vanilla TypeScript/CSS, SQLite, SQLx. Rationale: small offline desktop application with testable Rust core.
-- ADR-002 ACCEPTED: Windows first, cross-platform boundaries. Rationale: current target without blocking later adapters.
-- ADR-003 ACCEPTED: Simple tasks, no hierarchy. Rationale: minimize workflow friction; IDs permit future relationships.
-- ADR-004 ACCEPTED: One active task; switching atomic. Rationale: prevent double credit.
-- ADR-005 ACCEPTED: Editable daily bill with immutable raw intervals and auditable adjustments. Rationale: corrections without losing traceability.
-- ADR-006 ACCEPTED: Working schedule is comparison-only, configured per weekday.
-- ADR-007 ACCEPTED: Closing windows hides them; explicit Quit stops app; system tray provides restore.
-- ADR-008 ACCEPTED: Windows lock/suspend stops time; unlock/resume requires user action.
-- ADR-009 ACCEPTED: Unexpected termination requires explicit recovery confirmation.
-- ADR-010 ACCEPTED: Idle threshold 5 minutes default, adjustable 1-30. Idle begins at last input; pending idle provisionally credited and flagged.
-- ADR-011 ACCEPTED: One aggregated daily bill entry per task with raw interval drill-down.
-- ADR-012 ACCEPTED: Preserve subsecond elapsed time, aggregate before whole-minute display.
-- ADR-013 ACCEPTED: CSV exports initially; local-only English UI.
-- ADR-014 ACCEPTED: No admin rights for app operation; aim for per-user installer and portable ZIP. Corporate execution policy must be tested.
-- ADR-015 PROVISIONAL: ISO weeks start Monday; validate with user if needed.
-- ADR-016 PROVISIONAL: Display floor of aggregate whole minutes; keep seconds in stopwatch. Validate rounding semantics before implementation.
-- ADR-017 PROVISIONAL: UTC instants plus timezone context for reproducible historical reports; define timezone-change behavior in design review.
+Version: 0.2 draft | 2026-12-17 | Supersedes the Tauri-specific implementation choices in v0.1, not the original product intent.
+
+## Confirmed decisions
+
+| ID | Decision | Rationale / consequence |
+|---|---|---|
+| DEC-001 | Replace Tauri/Rust/SQLite with a browser-based, local-first PWA in the existing repository. | Avoid unsigned Windows executable and SmartScreen friction. Git history preserves the old implementation. |
+| DEC-002 | Preserve the six `docs/` specifications as the requirements baseline; reuse TypeScript frontend code selectively. | Requirements are not limited to the first prototype. |
+| DEC-003 | Prioritize Microsoft Edge and Google Chrome; Firefox is reduced-capability. | IdleDetector and Document Picture-in-Picture are Chromium-oriented. |
+| DEC-004 | Host locally via HTTP `localhost`, not `file://192.168.37.10/PATH`. | Secure-context browser APIs, service workers, and origin-scoped storage require a suitable origin. Files may reside on a network share. |
+| DEC-005 | Use IndexedDB as the authoritative local store and File System Access API for selected-directory JSON backups, with manual export/import fallback. | Backups are best-effort and may require renewed permission or an open page. Never promise unattended writes. |
+| DEC-006 | Maintain a single active task and a deterministic, event-based history. | Support reconciliation, auditability, and recovery. |
+| DEC-007 | Windows lock and observed idle create reviewable inactivity; do not silently credit uncertain periods. | User chose classification rather than automatic deduction or irreversible stop. |
+| DEC-008 | Execution gaps create review cases; user decides whether to count or exclude. | A JavaScript timer gap does not prove Windows standby. |
+| DEC-009 | Use Document Picture-in-Picture for a floating timer and a normal in-page fallback. | PiP cannot guarantee always-on-top availability in every browser/context. |
+| DEC-010 | Preserve floating controls where feasible and modernize the UI without discarding workflows. | Feature parity is a goal, not a claim about the prototype. |
+| DEC-011 | Use browser-native APIs with explicit permission requests and graceful failures. | uBlock Origin blocked Idle Detection in Edge during testing; a site exception worked. |
+| DEC-012 | No cloud account or telemetry required; core data remains local. | Offline-first privacy baseline. |
+
+## Original v0.1 decisions retained as product goals
+
+- Simple tasks without hierarchy; unique task IDs and archiving without deleting history.
+- Atomic task switching, one active task, pause/resume.
+- Immutable source observations and auditable bill adjustments, not yet fully implemented.
+- Weekday expected minutes for comparison only.
+- Daily bill aggregation by task, exact duration before whole-minute display, CSV export.
+- ISO Monday week and timezone-aware reporting remain provisional until verified.
+- Idle threshold 5 minutes by default, configurable 1–30 minutes: **target behavior**, not current prototype capability (prototype hardcodes 60 seconds).
+
+## Superseded Tauri decisions
+
+- System tray, hide-on-close desktop windows, explicit process Quit, NSIS installer, portable EXE, Windows native lock/suspend callbacks, SQLx/SQLite transaction details, and Rust-specific tests are not applicable to the PWA.
+- Their **intent** must be reassessed: closing the browser can stop monitoring; no reliable background process or OS suspend event exists in a normal PWA.
+
+## Still open
+
+1. Exact pending-idle accounting policy: original v0.1 provisionally credited pending idle, whereas the current prototype excludes uncertain segments until classification. Resolve before production acceptance.
+2. Timezone policy and historical timezone changes; ISO week behavior.
+3. Multi-tab ownership/coordination and transactional write strategy.
+4. Backup schedule, retention, overwrite policy, permission renewal, and failure notification.
+5. Threshold configuration and recovery boundary semantics.
 
 ## Change control
-Changes to accepted behavior require updating requirement ID, acceptance tests, and this decision log before implementation. Preserve version history.
+
+Every accepted change must update requirement IDs, acceptance scenarios, domain model, implementation status, and test evidence. Do not mark planned behavior implemented merely because a UI control exists.

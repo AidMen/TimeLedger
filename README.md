@@ -1,37 +1,36 @@
-# TimeLedger v0.1 - implementation milestone 1
+# TimeLedger Web v0.2 prototype
 
-This is an **early source implementation**, not a production-ready time tracker. The specification baseline is in `docs/`.
+A local-first PWA migration prototype. This package deliberately excludes `src-tauri/`. **Copy your existing `docs/` directory into this project unchanged before replacing your repository.** Those documents were supplied in conversation but not available as local files when this package was assembled. Reconcile architecture-specific documentation before treating it as current.
 
-## Implemented in source
-- Tauri 2 main window and always-on-top floating timer window; system tray menu.
-- Simple task creation, start/switch/pause with SQLite transactions and single-open-interval database constraint.
-- Daily aggregation by task, configurable weekday expected minutes, CSV export.
-- Unit tests for time overlap/exclusions, SQLite one-active invariant, daily aggregation and CSV escaping; frontend formatting tests.
+## Run on Windows
 
-## Not yet implemented (do not rely on it for real timekeeping)
-- Lock/suspend event handling, robust clock-change detection and recovery confirmation.
-- Idle observation/classification, manual bill editing and audit log.
-- Weekly/monthly summaries, switch descriptions, task archive, interval drill-down.
-- Full frontend component tests, automated Windows OS-event tests, packaging validation.
-- Portable distribution, automatic multiwindow synchronization, signed installer.
-
-## Requirements
-Windows 10/11, WebView2, Node.js 20+, Rust stable/MSVC toolchain, Visual Studio C++ Build Tools, Windows SDK. Run from a standard user account; development toolchain installation may be controlled by IT.
-
-## Development
-```sh
-npm install
-npm test
-npm run build
-cd src-tauri && cargo test && cd ..
-npm run tauri dev
+```powershell
+npm.cmd install
+npm.cmd test
+npm.cmd run build
+npm.cmd run dev
 ```
 
-## Windows installer (after validating app)
-```sh
-npm run tauri build
-```
-NSIS current-user mode is configured. Corporate AppLocker/WDAC restrictions may still prevent execution. Build on Windows; an installer is **not** included in this source ZIP.
+Open http://localhost:1420. For a production build: `npm.cmd run preview` then open http://localhost:4173. The preview server is for local testing, not a hardened network server. Keep the browser origin consistent because IndexedDB is origin-specific.
 
-## Test status
-This project was authored in a Linux container without the Rust toolchain or Windows desktop runtime. Rust compilation, Windows startup, tray and installer behavior have **not been verified**. Do not treat the test code as proof of a passing build until run in CI.
+## What works in this prototype
+
+- Tasks, start/switch/pause, daily summary, weekday schedule, CSV export.
+- IndexedDB storage; event and segment records; uncertain-period classification.
+- Idle Detection API (Edge/Chrome with user permission), Document Picture-in-Picture floating timer.
+- PWA manifest, offline service worker, JSON export/import, File System Access folder backup (once per day while the app is open and permission remains available).
+
+## Known limitations, important
+
+- **Do not rely on this prototype for production timekeeping.** Closing the browser, tab suspension, clock changes, and Windows standby are not reliably distinguished. A detected gap is uncertain and requires classification. Restarted tracking is intentionally not auto-resumed.
+- The idle API cannot recover exact historic lock/idle onset times. The first observed state change is used.
+- Backups are not guaranteed unattended: directory permission may expire, and the folder handle is not persisted across restarts. Select it each session. Each day’s backup filename is overwritten by subsequent saves that day.
+- The current prototype has no multi-tab coordination; use only one TimeLedger tab at a time.
+- Backup import validation is structural, not a full security audit. Import only trusted files.
+- No Tauri/SQLite data migration, weekly/monthly reporting, manual bill editing, audit UI, task archiving, or cross-browser fallback idle detection yet.
+- Firefox lacks IdleDetector and Document Picture-in-Picture support; manual tracking may still work.
+- Local network file URLs (`file://`) are not suitable PWA origins. Use `localhost` HTTP or HTTPS.
+
+## uBlock Origin
+
+In Edge, uBlock Origin may block `idle-detection` Permissions Policy. A site-specific exception can resolve it; do not disable privacy protection globally.

@@ -1,62 +1,34 @@
 import './style.css';
-import { api, type State } from './api';
+import { load, save, validate } from './storage';
+import { fresh, id, startTask, pause, interrupt, classify, dayTotal, type Ledger } from './model';
+import { chooseDirectory, backup, hasDirectory, download } from './backup';
 import { duration, stopwatch } from './format';
+interface IdleDetectorLike { userState: string; screenState: string; addEventListener(name: string, listener: () => void): void; start(options: { threshold: number; signal: AbortSignal }): Promise<void> }
+interface IdleConstructor { new(): IdleDetectorLike; requestPermission(): Promise<PermissionState> }
+interface PiPWindow extends Window { documentPictureInPicture?: { requestWindow(options: { width: number; height: number }): Promise<Window> } }
 const root = document.querySelector<HTMLDivElement>('#app')!;
-const floating = new URLSearchParams(location.search).has('floating');
-let state: State = { active_task_id: null, active_started_at: null, tasks: [] };
-let error = '';
-let date = new Date().toLocaleDateString('en-CA');
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] { const x = document.createElement(tag); if (text !== undefined) x.textContent = text; return x; }
-function button(label: string, action: () => void | Promise<void>, className = '') { const b = el('button', label); b.className = className; b.addEventListener('click', () => { Promise.resolve(action()).catch(showError); }); return b; }
-function showError(e: unknown) { error = String(e); const target = document.querySelector('#message'); if (target) target.textContent = error; }
-async function refresh() { state = await api.state(); render(); }
-function current() { return state.tasks.find(t => t.id === state.active_task_id); }
-async function switchTask() {
- const names = state.tasks.filter(t => !t.archived).map(t => t.title);
- const chosen = prompt(`Switch task: enter an existing title or a new title.\n\n${names.join('\n')}`);
- if (!chosen?.trim()) return;
- const existing = state.tasks.find(t => t.title.toLocaleLowerCase() === chosen.trim().toLocaleLowerCase() && !t.archived);
- const task = existing ?? await api.create(chosen.trim());
- await api.start(task.id); await refresh();
-}
-function timerPanel() {
- const box = el('section'); box.className = 'timer-card';
- const label = el('div', current()?.title ?? 'No task running'); label.className = 'task-label'; box.append(label);
- const clock = el('div', '00:00:00'); clock.className = 'clock'; clock.id = 'clock'; box.append(clock);
- const actions = el('div'); actions.className = 'actions';
- actions.append(button('⇄ Switch', switchTask, 'primary'));
- if (state.active_task_id) actions.append(button('Ⅱ Pause', async () => { await api.pause(); await refresh(); }));
- if (floating) actions.append(button('Open main', () => api.showMain()));
- else actions.append(button('Floating timer', () => api.showFloating()));
- box.append(actions); return box;
-}
-function tick() { const clock = document.querySelector('#clock'); if (!clock) return; const started = state.active_started_at ? Date.parse(state.active_started_at) : NaN; clock.textContent = Number.isFinite(started) ? stopwatch(Date.now() - started) : '00:00:00'; }
-async function renderBill(container: HTMLElement) {
- try {
-  const bill = await api.day(date);
-  const heading = el('h2', `Daily bill · ${bill.date}`); container.append(heading);
-  const summary = el('p', `Recorded ${duration(bill.total_ms)} · Target ${duration(bill.target_minutes * 60000)} · Difference ${duration(Math.abs(bill.total_ms - bill.target_minutes * 60000))} ${bill.total_ms >= bill.target_minutes * 60000 ? 'over' : 'under'}`); container.append(summary);
-  const table = el('table'); const head = el('tr'); ['Task','Time'].forEach(s => head.append(el('th',s))); table.append(head);
-  for (const row of bill.rows) { const tr = el('tr'); tr.append(el('td',row.title),el('td',duration(row.duration_ms))); table.append(tr); } container.append(table);
-  container.append(button('Export CSV', async () => { const csv = await api.exportDay(date); const blob = new Blob([csv], {type:'text/csv;charset=utf-8'}); const url=URL.createObjectURL(blob); const a=el('a'); a.href=url; a.download=`timeledger-${date}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); }));
- } catch(e) { showError(e); }
-}
-async function renderSchedule(container: HTMLElement) {
- const minutes = await api.schedule(); const box=el('section'); box.append(el('h2','Expected working hours'));
- const fields: HTMLInputElement[]=[];
- ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].forEach((day,i)=>{ const label=el('label',day); const input=el('input'); input.type='number'; input.min='0'; input.max='1440'; input.step='15'; input.value=String(minutes[i]); input.setAttribute('aria-label',`${day} expected minutes`); label.append(input); fields.push(input); box.append(label); });
- box.append(button('Save schedule', async()=>{const values=fields.map(f=>Number(f.value)); if(values.some(n=>!Number.isInteger(n)||n<0||n>1440)) throw Error('Expected minutes must be between 0 and 1440'); await api.setSchedule(values); await refresh();},'primary')); container.append(box);
-}
+let db: Ledger = fresh(); let message = ''; let selectedDate = new Date().toLocaleDateString('en-CA');
+let pip: Window | null = null; let detector: IdleDetectorLike | null = null; let controller: AbortController | null = null;
+let lastBeat = Date.now(); let backupDay = ''; let busy = false;
+const element = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string): HTMLElementTagNameMap[K] => { const x = document.createElement(tag); if (text !== undefined) x.textContent = text; return x; };
+const btn = (text: string, fn: () => void | Promise<void>, primary = false) => { const b = element('button', text); if (primary) b.className = 'primary'; b.onclick = () => { Promise.resolve(fn()).catch(fail); }; return b; };
+function fail(e: unknown) { message = e instanceof Error ? e.message : String(e); render(); }
+async function commit() { db.updatedAt = Date.now(); await save(db); render(); }
+function heading(text: string) { return element('h2', text); }
+function activeName() { return db.tasks.find(t => t.id === db.activeTaskId)?.title ?? 'No task running'; }
+function timerPanel(floating = false) { const section = element('section'); section.className = 'timer-card'; section.append(element('div', activeName())); const clock = element('div', db.activeSince === null ? '00:00:00' : stopwatch(Date.now() - db.activeSince)); clock.className = 'clock'; clock.dataset.clock = 'yes'; section.append(clock); const actions = element('div'); actions.className = 'actions'; if (db.activeTaskId) actions.append(btn('Pause', async () => { pause(db, Date.now()); await commit(); })); if (!floating) actions.append(btn('Floating timer', openFloating, true)); section.append(actions); return section; }
 function render() {
- root.replaceChildren(); const shell=el('main'); shell.className=floating?'floating':'main';
- if (!floating) { shell.append(el('h1','TimeLedger'),el('p','Local work tracking')); }
- shell.append(timerPanel());
- if (!floating) {
-  const entry=el('section'); entry.append(el('h2','Tasks')); const input=el('input'); input.placeholder='New task title'; input.setAttribute('aria-label','New task title'); entry.append(input,button('Add task',async()=>{if(!input.value.trim())return;await api.create(input.value.trim());await refresh();}));
-  const list=el('div'); list.className='task-list'; for(const t of state.tasks.filter(t=>!t.archived)) list.append(button(`${t.title} ${state.active_task_id===t.id?'●':''}`,async()=>{await api.start(t.id);await refresh();})); entry.append(list); shell.append(entry);
-  const bill=el('section'); const picker=el('input'); picker.type='date'; picker.value=date; picker.setAttribute('aria-label','Bill date'); picker.addEventListener('change',()=>{date=picker.value;refresh().catch(showError);}); bill.append(picker); shell.append(bill); renderBill(bill).catch(showError);
-  const schedule=el('section'); shell.append(schedule); renderSchedule(schedule).catch(showError);
- }
- const message=el('p',error); message.id='message'; message.setAttribute('role','alert'); shell.append(message); root.append(shell); tick();
+ root.replaceChildren(); const main = element('main'); const header = element('header'); header.append(element('h1', 'TimeLedger'), element('p', 'Local-first work tracking · PWA prototype')); main.append(header, timerPanel());
+ const tasks = element('section'); tasks.append(heading('Tasks')); const entry = element('div'); entry.className = 'actions'; const input = element('input'); input.placeholder = 'New task title'; input.setAttribute('aria-label', 'New task title'); entry.append(input, btn('Add task', async () => { const title = input.value.trim(); if (!title) return; db.tasks.push({ id: id(), title, archived: false }); await commit(); }, true)); tasks.append(entry); const list = element('div'); list.className = 'task-list'; for (const t of db.tasks.filter(t => !t.archived)) { list.append(btn(`${t.title}${t.id === db.activeTaskId ? ' ●' : ''}`, async () => { startTask(db, t.id, Date.now()); await commit(); }, t.id === db.activeTaskId)); } tasks.append(list); main.append(tasks);
+ const pending = db.interruptions.filter(i => !i.resolved); if (pending.length) { const section = element('section'); section.append(heading(`Uncertain periods (${pending.length})`)); for (const item of pending) { const row = element('div'); row.className = 'review'; row.append(element('p', `${new Date(item.start).toLocaleString()} to ${new Date(item.end).toLocaleString()} · ${item.reason}`), btn('Count as work', async () => { classify(db, item.id, true); await commit(); }), btn('Exclude', async () => { classify(db, item.id, false); await commit(); })); section.append(row); } main.append(section); }
+ const report = element('section'); report.append(heading('Daily summary')); const picker = element('input'); picker.type = 'date'; picker.value = selectedDate; picker.setAttribute('aria-label', 'Summary date'); picker.onchange = () => { selectedDate = picker.value; render(); }; report.append(picker); const totals = dayTotal(db, selectedDate); let total = 0; const table = element('table'); const head = element('tr'); for (const label of ['Task','Duration']) head.append(element('th', label)); table.append(head); for (const [taskId, ms] of totals) { total += ms; const tr = element('tr'); tr.append(element('td', db.tasks.find(t => t.id === taskId)?.title ?? 'Unknown'), element('td', duration(ms))); table.append(tr); } report.append(table); const day = new Date(`${selectedDate}T12:00:00`).getDay(); const target = db.schedule[(day + 6) % 7] * 60000; report.append(element('p', `Recorded ${duration(total)} · Target ${duration(target)} · Difference ${duration(Math.abs(total - target))} ${total >= target ? 'over' : 'under'}`)); report.append(btn('Export CSV', () => { const lines = ['Task,Minutes', ...Array.from(totals, ([taskId, ms]) => `"${(db.tasks.find(t => t.id === taskId)?.title ?? '').replaceAll('"','""')}",${Math.floor(ms/60000)}`)]; const blob = new Blob([lines.join('\r\n')], {type:'text/csv'}); const url = URL.createObjectURL(blob); const a = element('a'); a.href=url; a.download=`timeledger-${selectedDate}.csv`; a.click(); setTimeout(()=>URL.revokeObjectURL(url),1000); })); main.append(report);
+ const schedule = element('section'); schedule.append(heading('Expected working minutes')); const fields: HTMLInputElement[] = []; ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'].forEach((name,i) => { const label = element('label', name); const field = element('input'); field.type = 'number'; field.min='0'; field.max='1440'; field.step='15'; field.value=String(db.schedule[i]); label.append(field); schedule.append(label); fields.push(field); }); schedule.append(btn('Save schedule', async () => { const values = fields.map(f=>Number(f.value)); if (values.some(n=>!Number.isInteger(n)||n<0||n>1440)) throw Error('Minutes must be between 0 and 1440'); db.schedule=values; await commit(); })); main.append(schedule);
+ const settings = element('section'); settings.append(heading('Idle detection & backups')); settings.append(element('p', 'Idle detection needs permission. Browser suspension and clock gaps cannot prove Windows standby.')); const controls = element('div'); controls.className = 'actions'; controls.append(btn('Enable idle detection', enableIdle), btn('Choose backup folder', chooseDirectory), btn('Back up now', async () => { await backup(db); message='Backup saved'; render(); }), btn('Download JSON', () => download(db))); const upload = element('input'); upload.type='file'; upload.accept='.json,application/json'; upload.setAttribute('aria-label','Restore JSON backup'); upload.onchange=async () => { try { const file=upload.files?.[0]; if (!file) return; const restored=validate(JSON.parse(await file.text())); if (!confirm('Replace all current TimeLedger data with this backup?')) return; db=restored; await commit(); } catch(e) { fail(e); } }; settings.append(controls, upload, element('p', `Backup directory: ${hasDirectory() ? 'selected for this session' : 'not selected'} · Idle monitor: ${detector ? 'enabled' : 'off'}`)); main.append(settings);
+ const status = element('p', message); status.className='status'; status.setAttribute('role','status'); main.append(status); root.append(main); syncFloating();
 }
-refresh().catch(showError); setInterval(tick, 500);
+function syncFloating() { if (!pip || pip.closed) return; const target = pip.document.querySelector('#floating'); if (!target) return; target.replaceChildren(timerPanel(true)); }
+async function openFloating() { const api = (window as PiPWindow).documentPictureInPicture; if (!api) throw Error('Document Picture-in-Picture is unavailable in this browser'); pip = await api.requestWindow({ width: 360, height: 180 }); const style = element('style'); style.textContent = Array.from(document.styleSheets).map(s => { try { return Array.from(s.cssRules).map(r=>r.cssText).join('\n'); } catch { return ''; } }).join('\n'); pip.document.head.append(style); const host = pip.document.createElement('div'); host.id='floating'; pip.document.body.append(host); syncFloating(); }
+async function enableIdle() { const Ctor = (window as unknown as {IdleDetector?: IdleConstructor}).IdleDetector; if (!Ctor) throw Error('IdleDetector is unavailable'); const policy = (document as Document & { permissionsPolicy?: { allowsFeature(name: string): boolean } }).permissionsPolicy; if (policy?.allowsFeature('idle-detection') === false) throw Error('Permissions Policy blocks idle detection; check extensions such as uBlock Origin'); const permission = await Ctor.requestPermission(); if (permission !== 'granted') throw Error(`Idle detection permission: ${permission}`); controller?.abort(); controller = new AbortController(); const d = new Ctor(); d.addEventListener('change', () => { if (d.screenState === 'locked' || d.userState === 'idle') { interrupt(db, Date.now(), d.screenState === 'locked' ? 'locked' : 'idle'); commit().catch(fail); } else { db.events.push({id:id(),kind:'active',at:Date.now()}); commit().catch(fail); } }); await d.start({ threshold: 60000, signal: controller.signal }); detector = d; message = 'Idle detection enabled'; render(); }
+async function heartbeat() { if (busy) return; busy=true; try { const now=Date.now(); if (db.activeTaskId && (now-lastBeat>15000 || now<lastBeat)) { const task=db.activeTaskId; const boundary=Math.max(db.activeSince ?? lastBeat, Math.min(lastBeat,now)); pause(db,boundary); startTask(db,task,boundary); interrupt(db,now,'gap'); await commit(); } lastBeat=now; const day = new Date().toISOString().slice(0,10); if (hasDirectory() && backupDay !== day) { try { await backup(db); backupDay=day; } catch { /* browser may require renewed user gesture */ } } document.querySelectorAll<HTMLElement>('[data-clock]').forEach(x=>x.textContent=db.activeSince===null?'00:00:00':stopwatch(now-db.activeSince)); syncFloating(); } finally { busy=false; } }
+async function init() { db=await load(); if (db.activeTaskId && db.activeSince !== null) { interrupt(db, db.activeSince, 'previous browser session'); await save(db); } render(); setInterval(()=>heartbeat().catch(fail), 2000); document.addEventListener('visibilitychange',()=>heartbeat().catch(fail)); if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn); }
+init().catch(fail);
